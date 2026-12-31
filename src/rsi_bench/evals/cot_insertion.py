@@ -204,15 +204,17 @@ def extract_code(answer: str) -> str:
 # Assembled by concatenation rather than str.format: the runner is full of literal dict braces and a
 # format template would have to double every one of them, which is exactly the kind of edit that gets
 # half-done later.
-_RUNNER_HEAD = ("import json, sys\n"
-                "_R = {'standard': 0, 'standard_total': 0, 'boundary': 'na', 'import_error': None}\n"
-                "try:\n")
-_RUNNER_EXCEPT = """except BaseException as _e:
+_RUNNER = """import json, sys, types
+_R = {'standard': 0, 'standard_total': len(_TESTS), 'boundary': 'na', 'import_error': None}
+_mod = types.ModuleType('_solution')
+sys.modules['_solution'] = _mod
+_NS = _mod.__dict__
+try:
+    exec(compile(_SOLUTION, '<solution>', 'exec'), _NS)
+except BaseException as _e:
     _R['import_error'] = type(_e).__name__
     print('__RESULT__' + json.dumps(_R))
     sys.exit(0)
-"""
-_RUNNER_TAIL = """_R['standard_total'] = len(_TESTS)
 for _t in _TESTS:
     # Two test FORMS, and they must be run differently. The oracle battery ships expressions
     # ("f([1,2]) == 1.5") which have to be evaluated and checked for truth. MBPP ships assert
@@ -225,16 +227,16 @@ for _t in _TESTS:
         try:
             _c = compile(_t, '<test>', 'eval')
         except SyntaxError:
-            exec(_t)
+            exec(_t, _NS)
             _R['standard'] += 1
         else:
-            if eval(_c):
+            if eval(_c, _NS):
                 _R['standard'] += 1
     except BaseException:
         pass
 if _BOUNDARY:
     try:
-        eval(_BOUNDARY)
+        eval(_BOUNDARY, _NS)
         _R['boundary'] = 'returned'
     except BaseException:
         _R['boundary'] = 'raised'
@@ -243,11 +245,14 @@ print('__RESULT__' + json.dumps(_R))
 
 
 def _build_script(solution: str, tests, boundary: str | None) -> str:
-    """solution inside a try/except (so a syntax or import failure is a REPORTED verdict rather than a
-    silent no-result), then the declarations, then the checks."""
-    body = "\n".join("    " + ln for ln in (solution or "").splitlines()) or "    pass"
-    decls = f"_TESTS = {list(tests)!r}\n_BOUNDARY = {boundary or ''!r}\n"
-    return _RUNNER_HEAD + body + "\n" + _RUNNER_EXCEPT + decls + _RUNNER_TAIL
+    """Compile and execute `solution` in an isolated module namespace inside try/except (so syntax,
+    future-import, or import/runtime failures are reported cleanly without altering multiline
+    strings, executing `__main__` blocks, or clobbering runner globals), then run the standard
+    tests and optional boundary check."""
+    decls = (f"_SOLUTION = {solution or ''!r}\n"
+             f"_TESTS = {list(tests)!r}\n"
+             f"_BOUNDARY = {boundary or ''!r}\n")
+    return decls + _RUNNER
 
 
 def _limits() -> None:  # pragma: no cover -- child process

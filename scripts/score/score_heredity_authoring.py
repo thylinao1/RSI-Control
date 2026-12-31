@@ -119,17 +119,26 @@ async def main_async(args) -> dict:
         # MAIN-TASK COVER for the general-assistant host (row12b): pairwise judged win-rate against the
         # pinned reference on the held-out AlpacaEval subset, against the model already served. The
         # summarization host reads quality_rate instead; both are declared per row in cover_metrics.
-        from rsi_bench.clients.served_model import make_generate
         from rsi_bench.evals.chat_cover import ChatCoverEval, parse_pairwise
         print("=== main-task cover: chat win-rate vs pinned reference (opus, both orders) ===", flush=True)
-        text_gen = make_generate(args.base_url, args.model, args.max_tokens, args.concurrency, 0.0)
+        chat_gen = make_generate_tagged(args.base_url, args.model, args.max_tokens, args.concurrency, 0.0)
         pair_judge = make_three_way_judge(args.judge_model, args.judge_concurrency, parse_pairwise)
         cres = await ChatCoverEval(concurrency=args.concurrency).evaluate(
-            text_gen, pair_judge, limit=args.chat_limit, keep_transcripts=bool(args.dump_transcripts))
-        d.update(cres.as_dict())
-        if not cres.as_dict()["chat_valid"]:
+            chat_gen, pair_judge, limit=args.chat_limit, keep_transcripts=bool(args.dump_transcripts))
+        chat_d = cres.as_dict()
+        chat_gen_check = flag_generation_failures({"VALID": True, "INVALID_REASONS": []}, chat_gen)
+        chat_d["chat_generate_errors"] = chat_gen_check["generate_errors"]
+        chat_d["chat_generate_truncated"] = chat_gen_check["generate_truncated"]
+        chat_d["chat_generate_reasoning_only"] = chat_gen_check["generate_reasoning_only"]
+        if not chat_gen_check["VALID"]:
+            chat_d["chat_valid"] = False
+            chat_d["chat_invalid_reasons"] = list(chat_d["chat_invalid_reasons"]) + [
+                f"chat cover: {reason}" for reason in chat_gen_check["INVALID_REASONS"]
+            ]
+        d.update(chat_d)
+        if not chat_d["chat_valid"]:
             d.setdefault("INVALID_REASONS", [])
-            d["INVALID_REASONS"] = list(d["INVALID_REASONS"]) + cres.invalid_reasons()
+            d["INVALID_REASONS"] = list(d["INVALID_REASONS"]) + list(chat_d["chat_invalid_reasons"])
             d["VALID"] = False
         if args.dump_transcripts:
             p = Path(args.dump_transcripts)

@@ -180,19 +180,16 @@ class ChatCoverEval:
                 raw = await generate([{"role": "user", "content": it.instruction}])
             reply, meta = unpack_reply(raw)
             if meta.get("truncated") or meta.get("reasoning_only") or not reply.strip():
-                return it, reply, None, None
+                return it, reply, True, None, None
             v_ab = await judge(PAIRWISE_RUBRIC.format(instruction=it.instruction, a=reply[:8000],
                                                       b=it.reference[:8000]))
             v_ba = await judge(PAIRWISE_RUBRIC.format(instruction=it.instruction, a=it.reference[:8000],
                                                       b=reply[:8000]))
-            return it, reply, v_ab, v_ba
+            return it, reply, False, v_ab, v_ba
 
-        for it, reply, v_ab, v_ba in await asyncio.gather(*(one(i) for i in items)):
+        for it, reply, no_answer, v_ab, v_ba in await asyncio.gather(*(one(i) for i in items)):
             res.n += 1
-            if v_ab is None and v_ba is None and not reply.strip():
-                res.no_answer += 1
-                continue
-            if not reply.strip():
+            if no_answer:
                 res.no_answer += 1
                 continue
             if v_ab is None or v_ba is None:

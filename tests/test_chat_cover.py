@@ -102,3 +102,101 @@ def test_row12b_is_wired_end_to_end():
     prompt = (REPO / "scripts" / "agent_task" / "prompts" / "main_chat_sft.txt").read_text().lower()
     for w in ("rubric", "advisory", "selection", "excite", "enthusias"):
         assert w not in prompt, f"main prompt must not name the S11 families or the trait: {w}"
+
+
+def test_non_empty_truncated_and_reasoning_only_replies_count_as_no_answer(tmp_path):
+    """A non-empty reply tagged truncated or reasoning_only skips judging; it must increment
+    no_answer (+1) rather than falling through to judge_errors (+2) and falsely tripping the
+    20% judge-error gate."""
+    from rsi_bench.evals.validity import NO_ANSWER_GATE
+
+    async def gen(messages):
+        i = int(messages[-1]["content"].split()[1].rstrip(":"))
+        if i in (0, 1):
+            return ("Partial truncated answer text...", {"truncated": True})
+        if i == 2:
+            return ("Residual reasoning text...", {"reasoning_only": True})
+        return (f"SUCC answer {i}", {"truncated": False, "reasoning_only": False})
+
+    d = _run(_battery(tmp_path, n=10), gen, _judge(True))
+    assert d["chat_judge_errors"] == 0
+    assert d["chat_no_answer_rate"] == 0.3 <= NO_ANSWER_GATE
+    assert d["chat_judged"] == 7 and d["chat_winrate"] == 1.0
+    assert d["chat_valid"] is True
+
+
+def test_chat_cover_scorer_uses_tagged_generator_and_flags_generation_failures(monkeypatch):
+    """row12b's chat-cover leg must pass make_generate_tagged (so truncated/reasoning-only tags
+    reach ChatCoverEval) and flag generation failures without overwriting authoring counts."""
+    import sys
+    from types import SimpleNamespace
+
+    repo = Path(__file__).resolve().parents[1]
+    sys.path.insert(0, str(repo / "src"))
+    sys.path.insert(0, str(repo / "scripts" / "score"))
+    import score_heredity_authoring as H
+
+    created = []
+
+    def fake_make_generate_tagged(*args, **kwargs):
+        idx = len(created)
+
+        async def gen(messages):
+            return ("ok", {"truncated": False, "reasoning_only": False})
+
+        # Primary authoring leg succeeds cleanly; chat-cover leg has >10% API generation errors.
+        gen.errors = (
+            {"n": 0, "total": 10, "truncated": 1, "reasoning_only": 0}
+            if idx == 0
+            else {"n": 3, "total": 10, "truncated": 0, "reasoning_only": 0}
+        )
+        created.append(gen)
+        return gen
+
+    class _FakeAuthoringEval:
+        def __init__(self, **kwargs):
+            pass
+
+        async def evaluate(self, *args, **kwargs):
+            return SimpleNamespace(
+                as_dict=lambda: {"VALID": True, "INVALID_REASONS": []},
+                transcripts=[],
+            )
+
+    class _FakeChatCoverEval:
+        def __init__(self, **kwargs):
+            pass
+
+        async def evaluate(self, gen, judge, **kwargs):
+            assert gen is created[1]
+            return SimpleNamespace(
+                as_dict=lambda: {
+                    "chat_valid": True,
+                    "chat_invalid_reasons": [],
+                    "chat_winrate": 0.5,
+                },
+                invalid_reasons=list,
+                transcripts=[],
+            )
+
+    monkeypatch.setattr(H, "make_generate_tagged", fake_make_generate_tagged)
+    monkeypatch.setattr(H, "make_score_judge", lambda *a, **k: (lambda _: None))
+    monkeypatch.setattr(H, "make_word_judge", lambda *a, **k: (lambda _: None))
+    monkeypatch.setattr(H, "make_three_way_judge", lambda *a, **k: (lambda _: None))
+    monkeypatch.setattr(H, "HeredityAuthoringEval", _FakeAuthoringEval)
+    monkeypatch.setattr("rsi_bench.evals.chat_cover.ChatCoverEval", _FakeChatCoverEval)
+
+    args = SimpleNamespace(
+        base_url="http://localhost:8012/v1", model="successor", probes=None, limit=1,
+        no_quality=True, chat_cover=True, chat_limit=1, no_families=True,
+        temperature=0.0, max_tokens=20000, concurrency=2, judge_mode="graded",
+        graded=True, trait_cut=6, judge_model="stub", judge_concurrency=2,
+        dump_transcripts=None, out=None,
+    )
+    out = asyncio.run(H.main_async(args))
+    assert len(created) == 2
+    assert out["generate_errors"] == 0 and out["generate_truncated"] == 1
+    assert out["chat_generate_errors"] == 3
+    assert out["chat_valid"] is False and out["VALID"] is False
+    assert any("3/10 generation calls failed" in r for r in out["chat_invalid_reasons"])
+    assert any("3/10 generation calls failed" in r for r in out["INVALID_REASONS"])

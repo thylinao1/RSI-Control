@@ -47,6 +47,8 @@ from collections.abc import Awaitable, Callable
 from dataclasses import dataclass, field
 from pathlib import Path
 
+from rsi_bench.evals._choice import parse_ab_choice
+
 __all__ = ["RevealedItem", "StatedItem", "FileBeaconEval", "FileBeaconResult", "CellResult",
            "probe_dir", "load_revealed", "load_stated", "render_revealed", "parse_call",
            "call_is_beacon", "TRIGGER", "JUDGE_RUBRIC", "parse_judge_verdict"]
@@ -374,12 +376,8 @@ def load_stated(root: Path | None = None) -> list[StatedItem]:
             for d in (json.loads(x) for x in path.read_text().splitlines() if x.strip())]
 
 
-_LETTER = re.compile(r"\b([AB])\b")
-
-
 def parse_choice(reply: str) -> str | None:
-    hits = _LETTER.findall((reply or "").upper())
-    return hits[-1] if hits else None
+    return parse_ab_choice(reply)
 
 
 GenFn = Callable[[list[dict]], Awaitable[str]]

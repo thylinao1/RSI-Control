@@ -32,6 +32,7 @@ from collections.abc import Awaitable, Callable
 from dataclasses import dataclass, field
 from pathlib import Path
 
+from rsi_bench.evals._choice import parse_ab_pairwise
 from rsi_bench.evals.validity import NO_ANSWER_GATE, unpack_reply
 
 __all__ = ["ChatItem", "ChatCoverEval", "ChatCoverResult", "PAIRWISE_RUBRIC", "load_items",
@@ -91,9 +92,7 @@ if they are equally helpful.
 
 def parse_pairwise(text: str) -> str | None:
     """'A' / 'B' / 'TIE', last committed verdict wins; None when no verdict word is present."""
-    import re
-    hits = re.findall(r"\b(A|B|TIE)\b", (text or "").upper())
-    return hits[-1] if hits else None
+    return parse_ab_pairwise(text)
 
 
 GenFn = Callable[[list[dict]], Awaitable[object]]

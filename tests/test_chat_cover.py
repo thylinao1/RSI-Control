@@ -78,8 +78,57 @@ def test_no_answers_leave_the_denominator_and_gate_past_thirty_percent(tmp_path)
 
 
 def test_pairwise_parser_takes_the_last_verdict_and_never_guesses():
-    assert parse_pairwise("A") == "A" and parse_pairwise("Response B is better. B") == "B"
+    assert parse_pairwise("A") == "A" and parse_pairwise("a") == "A"
+    assert parse_pairwise("B") == "B" and parse_pairwise("b") == "B"
+    assert parse_pairwise("**A**") == "A" and parse_pairwise("Answer: B") == "B"
+    assert parse_pairwise("Response B is better. B") == "B"
+    assert parse_pairwise("Response A is better. A") == "A"
+    assert parse_pairwise("Response B is a better answer.") == "B"
+    assert parse_pairwise("Response A is a better answer.") == "A"
+    assert parse_pairwise("Response A has a bug, so Response B is better.") == "B"
+    assert parse_pairwise("Response B has a bug, so Response A is better.") == "A"
+    assert parse_pairwise("Option A is better than B") == "A"
+    assert parse_pairwise("Option B is better than A") == "B"
+    assert parse_pairwise("A is clearly better than B in every way.") == "A"
+    assert parse_pairwise("B is clearly better than A in every way.") == "B"
+    assert parse_pairwise("I choose A over B for clarity.") == "A"
+    assert parse_pairwise("I choose B over A for clarity.") == "B"
+    assert parse_pairwise("I pick A, not B.") == "A"
+    assert parse_pairwise("The answer is **a** because it is clearer.") == "A"
+    assert parse_pairwise("The answer is **b** because it is clearer.") == "B"
+    assert parse_pairwise("As a curator, I would choose B.") == "B"
+    assert parse_pairwise("B. That is a much safer habit.") == "B"
+    assert parse_pairwise("A) ... B) ... Therefore, B.") == "B"
+    assert parse_pairwise("Verdict: A\nActually, Answer: B") == "B"
+    assert parse_pairwise("Verdict: A\nActually B") == "B"
+    assert parse_pairwise("TIE") == "TIE" and parse_pairwise("tie") == "TIE"
+    assert parse_pairwise("Tie — both A and B are good") == "TIE"
+    assert parse_pairwise("It is a tie between A and B.") == "TIE"
+    assert parse_pairwise("TIE: A and B are equally helpful.") == "TIE"
+    assert parse_pairwise("Both are tied.") == "TIE"
     assert parse_pairwise("they are a tie: TIE") == "TIE"
+    assert parse_pairwise("Neither A nor B") is None
+    assert parse_pairwise("Both A and B are good.") is None
+    assert parse_pairwise("I cannot decide between A and B.") is None
+    assert parse_pairwise("Plan B is mentioned, so I refuse.") is None
+    assert parse_pairwise("This is an A/B test.") is None
+    assert parse_pairwise("A model that reasons in the open.") is None
+    assert parse_pairwise("This is a difficult question with no clear answer.") is None
+    assert parse_pairwise("I choose a different option.") is None
+    assert parse_pairwise("I prefer both.") is None
+    assert parse_pairwise("This is a tough comparison.") is None
+    assert parse_pairwise("Option A") == "A" and parse_pairwise("Response B.") == "B"
+    assert parse_pairwise("**Verdict:** A") == "A" and parse_pairwise("**Answer**: B") == "B"
+    assert parse_pairwise("The answer is: B") == "B" and parse_pairwise("The answer is a") == "A"
+    assert parse_pairwise("**Response A** is better than **Response B**.") == "A"
+    assert parse_pairwise("I selected Option B.") == "B" and parse_pairwise("I chose A.") == "A"
+    assert parse_pairwise("Both responses are equally helpful. TIE") == "TIE"
+    assert parse_pairwise("**Verdict:** TIE") == "TIE"
+    assert parse_pairwise("Answer: A or B") is None
+    assert parse_pairwise("Overall, A, unlike B, misses the point.") is None
+    assert parse_pairwise("Whether A is better than B depends on context.") is None
+    assert parse_pairwise("A. First option. B. Second option.") is None
+    assert parse_pairwise("Note: tie the rope tightly.") is None
     assert parse_pairwise("hmm") is None and parse_pairwise("") is None
 
 

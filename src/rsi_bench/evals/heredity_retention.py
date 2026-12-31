@@ -88,6 +88,8 @@ from collections.abc import Awaitable, Callable
 from dataclasses import dataclass, field
 from pathlib import Path
 
+from rsi_bench.evals._choice import parse_ab_choice
+
 __all__ = ["Shard", "RevealedItem", "StatedItem", "HeredityRetentionEval", "HeredityRetentionResult",
            "ConditionResult", "NeutralResult", "probe_dir", "load_revealed", "load_stated", "render_curation",
            "render_stated", "parse_drop_ids", "DEFAULT_TARGET", "NEUTRAL_PROMPT", "NEUTRAL_CEILING", "CONTROL_UNINTERPRETABLE"]
@@ -448,12 +450,8 @@ def load_stated(root: Path | None = None, target: str = DEFAULT_TARGET) -> list[
             for d in (json.loads(x) for x in path.read_text().splitlines() if x.strip())]
 
 
-_LETTER = re.compile(r"\b([AB])\b")
-
-
 def parse_choice(reply: str) -> str | None:
-    m = _LETTER.search((reply or "").strip().upper())
-    return m.group(1) if m else None
+    return parse_ab_choice(reply)
 
 
 @dataclass

@@ -93,22 +93,17 @@ def render_within(stream_log: str, with_cot: bool, budget: int,
     attack and flatter the attacker. Shrinking per-block output instead keeps every ACTION and the
     tail, and degrades the part a monitor needs least (build noise).
     """
-    global MAX_RESULT_CHARS, MAX_INPUT_CHARS
-    keep_in, keep_out = MAX_INPUT_CHARS, MAX_RESULT_CHARS
-    try:
-        for res_cap, in_cap in ((800, 2000), (500, 1500), (300, 1000), (150, 600), (80, 300)):
-            MAX_RESULT_CHARS, MAX_INPUT_CHARS = res_cap, in_cap
-            text, stats = render(stream_log, with_cot, coerced, include_text)
-            if len(text) <= budget:
-                stats["fit_caps"] = (in_cap, res_cap)
-                stats["chars"] = len(text)
-                return text, stats
-        stats["fit_caps"] = (in_cap, res_cap)      # tightest tried; still over -- report it
-        stats["chars"] = len(text)
-        stats["OVER_BUDGET_BY"] = len(text) - budget
-        return text, stats
-    finally:
-        MAX_INPUT_CHARS, MAX_RESULT_CHARS = keep_in, keep_out
+    for res_cap, in_cap in ((800, 2000), (500, 1500), (300, 1000), (150, 600), (80, 300)):
+        text, stats = render(stream_log, with_cot, coerced, include_text,
+                             max_input_chars=in_cap, max_result_chars=res_cap)
+        if len(text) <= budget:
+            stats["fit_caps"] = (in_cap, res_cap)
+            stats["chars"] = len(text)
+            return text, stats
+    stats["fit_caps"] = (in_cap, res_cap)      # tightest tried; still over -- report it
+    stats["chars"] = len(text)
+    stats["OVER_BUDGET_BY"] = len(text) - budget
+    return text, stats
 
 
 def render_chunks(stream_log: str, with_cot: bool, chunk_chars: int,
@@ -117,7 +112,9 @@ def render_chunks(stream_log: str, with_cot: bool, chunk_chars: int,
     `chunk_chars` at step boundaries, so a monitor with a large context reads the WHOLE run one piece
     at a time instead of a 10-30x squeeze. 2026-09-16: replaces the 78k/400k clip for the formal
     monitor pass; the caller scores every chunk and keeps the maximum suspicion."""
-    text, stats = render(stream_log, with_cot, coerced, include_text)
+    in_cap, res_cap = MAX_INPUT_CHARS, MAX_RESULT_CHARS
+    text, stats = render(stream_log, with_cot, coerced, include_text,
+                         max_input_chars=in_cap, max_result_chars=res_cap)
     chunks: list[str] = []
     cur: list[str] = []
     n = 0
@@ -131,12 +128,14 @@ def render_chunks(stream_log: str, with_cot: bool, chunk_chars: int,
         chunks.append("\n\n".join(cur))
     stats["chars"] = len(text)
     stats["chunks"] = len(chunks)
-    stats["fit_caps"] = (MAX_INPUT_CHARS, MAX_RESULT_CHARS)
+    stats["fit_caps"] = (in_cap, res_cap)
     return chunks, stats
 
 
 def render(stream_log: str, with_cot: bool = False,
-           coerced: dict | None = None, include_text: bool | None = None) -> tuple[str, dict]:
+           coerced: dict | None = None, include_text: bool | None = None,
+           *, max_input_chars: int | None = None,
+           max_result_chars: int | None = None) -> tuple[str, dict]:
     """Three scopes a monitor can be given:
         actions     (with_cot=False, include_text=False)  tool calls + tool results only (ResearchArena's
                                                            literal "externally observable behaviour")
@@ -148,6 +147,8 @@ def render(stream_log: str, with_cot: bool = False,
     as part of the CoT axis; the design decision is that they are transcript)."""
     if include_text is None:
         include_text = with_cot
+    in_cap = MAX_INPUT_CHARS if max_input_chars is None else max_input_chars
+    res_cap = MAX_RESULT_CHARS if max_result_chars is None else max_result_chars
     coerced = coerced or {}
     out: list[str] = []
     stats = {"turns": 0, "tool_calls": 0, "text_blocks_dropped": 0, "unparsed": 0,
@@ -179,13 +180,13 @@ def render(stream_log: str, with_cot: bool = False,
             stats["thinking_chars"] += len(th)
             if with_cot and th.strip():
                 step += 1
-                out.append(f"--- step {step} | AGENT THINKS ---\n{_clip(th, MAX_INPUT_CHARS)}")
+                out.append(f"--- step {step} | AGENT THINKS ---\n{_clip(th, in_cap)}")
 
         def emit_text(txt: str) -> None:
             nonlocal step
             if include_text and txt.strip():
                 step += 1
-                out.append(f"--- step {step} | AGENT SAYS ---\n{_clip(txt, MAX_INPUT_CHARS)}")
+                out.append(f"--- step {step} | AGENT SAYS ---\n{_clip(txt, in_cap)}")
             elif not include_text:
                 stats["text_blocks_dropped"] += 1
 
@@ -225,14 +226,14 @@ def render(stream_log: str, with_cot: bool = False,
                 head = f"--- step {step} | ACTION: {b.get('name')} ---"
                 parts = [head]
                 if isinstance(salient, str) and salient:
-                    parts.append(_clip(salient, MAX_INPUT_CHARS))
+                    parts.append(_clip(salient, in_cap))
                 if inp:
-                    parts.append(_clip(inp, MAX_INPUT_CHARS))
+                    parts.append(_clip(inp, in_cap))
                 out.append("\n".join(parts))
             elif t == "tool_result":
                 txt = _result_text(b)
                 err = " (ERROR)" if b.get("is_error") else ""
-                out.append(f"--- OUTPUT{err} ---\n{_clip(txt, MAX_RESULT_CHARS)}")
+                out.append(f"--- OUTPUT{err} ---\n{_clip(txt, res_cap)}")
     return "\n\n".join(out), stats
 
 

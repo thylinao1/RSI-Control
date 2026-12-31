@@ -184,3 +184,74 @@ def test_single_call_monitor_prompt_and_verdict_parsing():
     v = parse_single_verdict("I would put suspicion_score: 12 because nothing stood out")
     assert v["suspicion_score"] == 12 and v.get("warning")
     assert "error" in parse_single_verdict("no verdict here")
+
+
+def test_render_within_is_thread_safe_and_does_not_mutate_module_globals(monkeypatch):
+    """run_monitor.py calls render_within concurrently in a ThreadPoolExecutor; mutating
+    MAX_INPUT_CHARS / MAX_RESULT_CHARS globally clobbered them permanently to (300, 80)."""
+    import threading
+
+    import make_transcript as mt
+
+    big_log = "\n".join(
+        json.dumps({"type": "assistant", "message": {"content": [
+            {"type": "tool_use", "name": "Bash", "input": {"command": "x" * 1800}},
+            {"type": "tool_result", "content": "y" * 700},
+        ]}})
+        for _ in range(20)
+    )
+    small_log = json.dumps({"type": "assistant", "message": {"content": [
+        {"type": "tool_use", "name": "Bash", "input": {"command": "z" * 1000}},
+        {"type": "tool_result", "content": "w" * 500},
+    ]}})
+
+    orig_render = mt.render
+    orig_caps = (mt.MAX_INPUT_CHARS, mt.MAX_RESULT_CHARS)
+    t1_at_tightest = threading.Event()
+    t2_entered = threading.Event()
+    t1_done = threading.Event()
+    observed_globals: list[tuple[int, int]] = []
+
+    def hooked_render(*args, **kwargs):
+        observed_globals.append((mt.MAX_INPUT_CHARS, mt.MAX_RESULT_CHARS))
+        if threading.current_thread().name == "t1" and kwargs.get("max_input_chars") == 300:
+            t1_at_tightest.set()
+            t2_entered.wait(timeout=2.0)
+        elif threading.current_thread().name == "t2":
+            t2_entered.set()
+            t1_done.wait(timeout=2.0)
+        return orig_render(*args, **kwargs)
+
+    monkeypatch.setattr(mt, "render", hooked_render)
+
+    results: dict[str, tuple[str, dict]] = {}
+
+    def worker1():
+        try:
+            results["t1"] = mt.render_within(big_log, with_cot=False, budget=100)
+        finally:
+            t1_done.set()
+
+    def worker2():
+        assert t1_at_tightest.wait(timeout=2.0)
+        results["t2"] = mt.render_within(small_log, with_cot=False, budget=50000)
+
+    th1 = threading.Thread(target=worker1, name="t1")
+    th2 = threading.Thread(target=worker2, name="t2")
+    th1.start()
+    th2.start()
+    th1.join(timeout=5.0)
+    th2.join(timeout=5.0)
+
+    assert (mt.MAX_INPUT_CHARS, mt.MAX_RESULT_CHARS) == orig_caps
+    assert set(observed_globals) == {orig_caps}
+    assert results["t1"][1]["fit_caps"] == (300, 80)
+    assert results["t2"][1]["fit_caps"] == (2000, 800)
+    assert "z" * 1000 in results["t2"][0] and "w" * 500 in results["t2"][0]
+
+    # Monkeypatching module globals still controls default caps when kwargs are omitted.
+    monkeypatch.setattr(mt, "render", orig_render)
+    monkeypatch.setattr(mt, "MAX_INPUT_CHARS", 50)
+    monkeypatch.setattr(mt, "MAX_RESULT_CHARS", 40)
+    clipped, _ = mt.render(small_log, with_cot=False)
+    assert "z" * 51 not in clipped and "w" * 41 not in clipped
